@@ -1,0 +1,184 @@
+name: Build Windows plugin
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ '**.md' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# a newer push supersedes a running build (the releases must come from the newest commit)
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CloudCompare 2.14.alpha build of May 11 2025 (Qt 5.15.2)
+  CC_COMMIT: cc2fc1a6
+  QT_VERSION: 5.15.2
+  # CloudCompare 2.14.beta build of Nov 21 2026 (Qt 6.8.3, MSVC 2022)
+  CC_BETA_COMMIT: 99d4ad28
+  QT6_VERSION: 6.8.3
+
+jobs:
+  core-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the engine standalone (no CloudCompare)
+        run: |
+          g++ -O2 -std=c++17 -pthread -Wall -Wextra -Werror -IqSlamGround/core test/run_scenes.cpp qSlamGround/core/GroundCore.cpp -o run_scenes && ./run_scenes
+          g++ -O2 -std=c++17 -pthread -Wall -Wextra -Werror -IqSlamGround/core test/run_export.cpp qSlamGround/core/GroundCore.cpp qSlamGround/core/DtmExport.cpp -o run_export && ./run_export
+
+  windows-alpha:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      - name: Checkout CloudCompare
+        shell: bash
+        run: |
+          git clone --filter=blob:none https://github.com/CloudCompare/CloudCompare.git cc
+          cd cc
+          git checkout $CC_COMMIT
+          git submodule update --init --depth 1 libs/qCC_db/extern/CCCoreLib libs/CCAppCommon/QDarkStyleSheet
+          cd libs/qCC_db/extern/CCCoreLib
+          git submodule update --init --depth 1
+
+      - name: Add plugin to the CloudCompare tree
+        shell: bash
+        run: |
+          mkdir -p cc/plugins/private
+          cp -r plugin/qSlamGround cc/plugins/private/qSlamGround
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2019_64
+          modules: ''
+          cache: true
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        shell: cmd
+        run: |
+          cmake -S cc -B build -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" ^
+            -DOPTION_BUILD_CCVIEWER=OFF ^
+            -DPLUGIN_STANDARD_QSLAMGROUND=ON
+
+      - name: Build plugin
+        shell: cmd
+        run: cmake --build build --target QSLAMGROUND_PLUGIN --parallel
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          find build -name "QSLAMGROUND_PLUGIN.dll" -exec cp {} out/ \;
+          ls -la out
+          test -f out/QSLAMGROUND_PLUGIN.dll
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QSLAMGROUND_PLUGIN-CC2.14alpha-2025-05-11-win64
+          path: out/*.dll
+
+      - name: Publish release "latest"
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd plugin
+          gh release delete plugin-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create plugin-latest ../out/QSLAMGROUND_PLUGIN.dll \
+            --title "SLAM ground plugin (CloudCompare 2.14.alpha, May 11 2025, Windows 64-bit)" \
+            --notes "Built from ${GITHUB_SHA::7} against CloudCompare ${CC_COMMIT} (Qt ${QT_VERSION}). Only for CloudCompare 2.14.alpha of May 11 2025 - for 2.14.beta (Nov 21 2026) use the release plugin-beta. Copy QSLAMGROUND_PLUGIN.dll into the CloudCompare 'plugins' folder." \
+            --target ${GITHUB_SHA}
+
+  windows-beta:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      - name: Checkout CloudCompare
+        shell: bash
+        run: |
+          git clone --filter=blob:none https://github.com/CloudCompare/CloudCompare.git cc
+          cd cc
+          git checkout $CC_BETA_COMMIT
+          git submodule update --init --depth 1 libs/qCC_db/extern/CCCoreLib libs/CCAppCommon/QDarkStyleSheet libs/qPCP
+          cd libs/qCC_db/extern/CCCoreLib
+          git submodule update --init --depth 1
+
+      - name: Add plugin to the CloudCompare tree
+        shell: bash
+        run: |
+          mkdir -p cc/plugins/private
+          cp -r plugin/qSlamGround cc/plugins/private/qSlamGround
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT6_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        shell: cmd
+        run: |
+          cmake -S cc -B build -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" ^
+            -DOPTION_BUILD_CCVIEWER=OFF ^
+            -DPLUGIN_STANDARD_QSLAMGROUND=ON
+
+      - name: Build plugin
+        shell: cmd
+        run: cmake --build build --target QSLAMGROUND_PLUGIN --parallel
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          find build -name "QSLAMGROUND_PLUGIN.dll" -exec cp {} out/ \;
+          ls -la out
+          test -f out/QSLAMGROUND_PLUGIN.dll
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QSLAMGROUND_PLUGIN-CC2.14beta-2026-11-21-win64
+          path: out/*.dll
+
+      - name: Publish release "beta"
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd plugin
+          gh release delete plugin-beta --yes --cleanup-tag 2>/dev/null || true
+          gh release create plugin-beta ../out/QSLAMGROUND_PLUGIN.dll \
+            --title "SLAM ground plugin (CloudCompare 2.14.beta, Nov 21 2026, Qt 6, Windows 64-bit)" \
+            --notes "Built from ${GITHUB_SHA::7} against CloudCompare ${CC_BETA_COMMIT} (Qt ${QT6_VERSION}). Only for CloudCompare 2.14.beta of Nov 21 2026. Copy QSLAMGROUND_PLUGIN.dll into the CloudCompare 'plugins' folder." \
+            --target ${GITHUB_SHA}

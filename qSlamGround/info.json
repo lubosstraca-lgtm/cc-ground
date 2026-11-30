@@ -1,0 +1,16 @@
+{
+	"type" : "Standard",
+	"name" : "SLAM ground (terrain classification)",
+	"icon" : ":/CC/plugin/qSlamGround/images/icon.png",
+	"description": "Terrain classification of SLAM point clouds: robust lowest surface, levels (terraces, retaining walls), normals, scanner trajectory, noise classes left out, refinement to the ground surface. Writes ASPRS class 2 into 'Classification' and 'HeightAboveGround'; terrain model as mesh, DXF contours, LandXML TIN or ASCII grid.",
+	"authors" : [
+		{
+			"name" : "lubosstraca-lgtm"
+		}
+	],
+	"maintainers" : [
+		{
+			"name" : "lubosstraca-lgtm"
+		}
+	]
+}
